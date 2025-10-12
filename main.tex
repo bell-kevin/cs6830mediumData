@@ -112,18 +112,308 @@ Converting from CSV to DuckDB's native columnar format reduced single-node query
 % --------- FIGURES / SCREENSHOTS ----------
 \section{Supporting Evidence and Screenshots}
 
+\subsection*{AWS Infrastructure Provisioning}
+
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-09 160748.png}
-\caption{Athena query results UI showing grouped counts by \texttt{locationip} and \texttt{browserused} with run time and data scanned summary.}
-\label{fig:athena_screenshot_1}
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 133820.png}
+\caption{AWS EC2 console showing the t2.2xlarge CS~6830 lab instance running in the \texttt{us-east-1} region.}
+\label{fig:ec2-dashboard}
 \end{figure}
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-09 160812.png}
-\caption{Alternate Athena results view for the same query family, confirming top \texttt{(locationip, browserused)} pairs and metrics.}
-\label{fig:athena_screenshot_2}
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 133955.png}
+\caption{Instance detail view confirming the running state, IAM role attachment, and account context for the lab VM.}
+\label{fig:ec2-instance-detail}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 134324.png}
+\caption{IAM console entry for role \texttt{EC2-S3-fullaccess-lab}, highlighting the S3 and monitoring policies granted to the instance.}
+\label{fig:iam-role}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 135350.png}
+\caption{SSH session showing the Amazon Linux~2023 login banner while connecting with the lab key pair.}
+\label{fig:ssh-login}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 135526.png}
+\caption{Terminal commands setting \texttt{AWS\_DEFAULT\_REGION}, confirming AWS~CLI v2.30.4, and beginning the S3 copy of \texttt{ldbc-sf300-comments.tar.zst}.}
+\label{fig:s3-copy-start}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 135631.png}
+\caption{S3 transfer reaching completion for the 20.7~GB archive on the EC2 host.}
+\label{fig:s3-copy-complete}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 135732.png}
+\caption{Verification that \texttt{zstd} v1.5.5 is installed before extracting the compressed dataset.}
+\label{fig:zstd-check}
+\end{figure}
+
+\subsection*{Dataset Retrieval and Preparation}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 140415.png}
+\caption{\texttt{tar --zstd} output enumerating CSV shards as the archive is decompressed.}
+\label{fig:tar-log-1}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 140514.png}
+\caption{Directory listing confirming the \texttt{ldbc-sf300-comments/} folder and extracted size near 21~GB.}
+\label{fig:dataset-listing}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 140615.png}
+\caption{Command output verifying 270 \texttt{part*.csv.gz} files were extracted from the archive.}
+\label{fig:dataset-count}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 141235.png}
+\caption{Additional \texttt{tar} logs showing continued enumeration of \texttt{part-0004*} and \texttt{part-0014*} shards.}
+\label{fig:tar-log-2}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 141524.png}
+\caption{Final extraction output confirming the full roster of CSV parts in the dataset.}
+\label{fig:tar-log-3}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 145830.png}
+\caption{Progress indicator showing \texttt{tar --zstd} completing decompression of the remaining shards.}
+\label{fig:tar-progress}
+\end{figure}
+
+\subsection*{DuckDB Configuration and Profiling}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 141901.png}
+\caption{DuckDB CLI commands enabling profiling and disabling insertion order preservation prior to running queries.}
+\label{fig:duckdb-pragmas}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 152225.png}
+\caption{DuckDB session confirming PRAGMA settings (profiling, memory limit, threads) inside the transient database.}
+\label{fig:duckdb-session}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 152333.png}
+\caption{Profiling report for the CSV \texttt{LIKE ``great''} scan, showing total execution time of 39.165~s.}
+\label{fig:duckdb-profile-like}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 153149.png}
+\caption{DuckDB command log creating the persistent \texttt{comments} table via \texttt{CREATE TABLE AS SELECT}.}
+\label{fig:duckdb-create-table}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 153224.png}
+\caption{Profiling metrics for a query returning 6.83~million rows, illustrating multi-second CSV scan cost.}
+\label{fig:duckdb-profile-count}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 153248.png}
+\caption{Aggregate profile summarizing rows that contain the word ``great'' in the CSV source.}
+\label{fig:duckdb-profile-aggregate}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 153313.png}
+\caption{Profiling output for the distinct \texttt{locationIP} aggregation used in Q3.}
+\label{fig:duckdb-profile-distinct}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 153334.png}
+\caption{Execution plan excerpt showing DuckDB’s string compression projection when operating on the native table.}
+\label{fig:duckdb-plan-projection}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 153359.png}
+\caption{Additional projection metrics from the DuckDB profiler, confirming the compressed string column behavior.}
+\label{fig:duckdb-plan-projection-2}
+\end{figure}
+
+\subsection*{AWS Glue and S3 Configuration}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 153631.png}
+\caption{Amazon S3 console listing the general-purpose buckets used for the lab.}
+\label{fig:s3-buckets}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 154226.png}
+\caption{AWS Glue crawler overview page showing the configured resources in \texttt{us-east-1}.}
+\label{fig:glue-crawlers}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 154502.png}
+\caption{Detail page for the \texttt{ldbc\_csv\_crawler}, capturing its configuration and status.}
+\label{fig:glue-crawler-detail}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 154752.png}
+\caption{IAM role settings verifying \texttt{EC2-S3-fullaccess-lab} permissions for Glue and S3 access.}
+\label{fig:iam-role-glue}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 154850.png}
+\caption{AWS Glue crawler list filtered to show the lab crawler resources and statuses.}
+\label{fig:glue-crawler-list}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 155012.png}
+\caption{AWS Glue Data Catalog tables view containing the CSV and Parquet tables.}
+\label{fig:glue-tables}
+\end{figure}
+
+\subsection*{Athena Query Console Evidence}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 155110.png}
+\caption{Athena workgroup settings confirming query results stored in \texttt{s3://wsu-kevin-6830-athena-results/}.}
+\label{fig:athena-settings}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 155723.png}
+\caption{Athena CSV query counting all rows (Q1) scanning 20.73~GB in 3.38~s.}
+\label{fig:athena-csv-count}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 155758.png}
+\caption{Athena CSV query counting posts with ``great'' (Q2) scanning 20.73~GB in 5.71~s.}
+\label{fig:athena-csv-like}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 155841.png}
+\caption{Athena CSV query calculating distinct \texttt{locationIP} values (Q3) scanning 20.73~GB in 5.40~s.}
+\label{fig:athena-csv-distinct}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 155936.png}
+\caption{Athena CSV aggregation producing top \texttt{locationIP} counts (Q4) with 20.73~GB scanned.}
+\label{fig:athena-csv-group}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 160026.png}
+\caption{Athena CSV aggregation of \texttt{locationIP} by \texttt{browserUsed} pairs (Q5) showing top combinations.}
+\label{fig:athena-csv-pairs}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 160120.png}
+\caption{Athena recent queries history capturing the sequence of CSV executions prior to Parquet conversion.}
+\label{fig:athena-history-pre}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 160458.png}
+\caption{Athena CTAS statement creating \texttt{cs6830\_medium.content\_parquet} with a 39~s runtime scanning 20.73~GB.}
+\label{fig:athena-ctas}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 160524.png}
+\caption{Athena Parquet row count (Q1) query returning 554,017,340 rows with no additional data scanned.}
+\label{fig:athena-parquet-count}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 160552.png}
+\caption{Athena Parquet \texttt{LIKE ``great''} query (Q2) scanning 10.69~GB with 3.53~s runtime.}
+\label{fig:athena-parquet-like}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 160633.png}
+\caption{Athena Parquet distinct \texttt{locationIP} aggregation (Q3) scanning 3.41~GB in 2.24~s.}
+\label{fig:athena-parquet-distinct}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 160718.png}
+\caption{Athena Parquet \texttt{locationIP} grouping (Q4) results with reduced data scanned relative to CSV.}
+\label{fig:athena-parquet-group}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 160806.png}
+\caption{Athena Parquet top \texttt{locationIP} frequencies at 50\% zoom, showing 3.61~GB scanned for Q4.}
+\label{fig:athena-parquet-group-zoom}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 160840.png}
+\caption{Athena recent queries history capturing both CSV and Parquet runs across the five benchmark SQL statements.}
+\label{fig:athena-history-post}
 \end{figure}
 
 % --------- CONCLUSION ----------
@@ -272,72 +562,4 @@ With your runs:
   \item PRAGMAs: \texttt{preserve\_insertion\_order=false}, \texttt{memory\_limit='23GB'}, \texttt{threads=8}, profiling=json.
   \item Dataset: LDBC SF300 Comments; 270 files \texttt{part*.csv.gz}; expected row count = 554{,}017{,}340.
 \end{itemize}
-% --------- ADDITIONAL SUPPORTING SCREENSHOTS (AWS & EC2 SETUP) ----------
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 133820.png}
-\caption{EC2 instance summary for \texttt{i-0d1828720c5cd7329}, showing instance state, private/public IPs, IAM role, and t2.2xlarge configuration.}
-\end{figure}
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 133955.png}
-\caption{EC2 storage configuration showing attached 200~GB EBS volume (\texttt{/dev/xvda}).}
-\end{figure}
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 134324.png}
-\caption{IAM Role \texttt{EC2-S3-fullaccess-lab} with AmazonS3FullAccess, CloudWatchAgent, and EC2InstanceConnectAccess permissions.}
-\end{figure}
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 135350.png}
-\caption{EC2 SSH session confirming successful S3 download from \texttt{cs6830-data-bucket} to \texttt{~/cs6830}.}
-\end{figure}
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 135526.png}
-\caption{Midway progress of the S3 \texttt{ldbc-sf300-comments.tar.zst} download (\textasciitilde20.7~GB total).}
-\end{figure}
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 135631.png}
-\caption{Download completed: full 20.7~GB dataset retrieved to the EC2 instance.}
-\end{figure}
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 135732.png}
-\caption{Installation check for \texttt{zstd} (Zstandard CLI) confirming version v1.5.5 on Amazon Linux 2023.}
-\end{figure}
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 140415.png}
-\caption{Extraction logs from \texttt{tar --zstd} showing 270~CSV.GZ files unpacked from the archive.}
-\end{figure}
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 140514.png}
-\caption{Directory listing showing 21~GB extracted data and folder \texttt{ldbc-sf300-comments/}.}
-\end{figure}
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 140615.png}
-\caption{Verification of 270~CSV parts via \texttt{ls | wc -l} and \texttt{head} command output.}
-\end{figure}
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.95\linewidth]{Screenshot 2025-10-12 140615.png}
-
-\end{figure}
-
-
 \end{document}
