@@ -109,6 +109,152 @@ Athena / Parquet           & 0.692 s  & 7.131 s  & 7.516 s & 2.620 s & 5.340 s  
 \subsection{Performance Interpretation}
 Converting from CSV to DuckDB's native columnar format reduced single-node query times by \textasciitilde98\% (e.g., Q1 fell from \textasciitilde979~s to 0.125~s) due to vectorized execution and efficient columnar I/O. In Athena, runtimes on CSV were already low (4--9~s) due to cloud parallelism; however, conversion to Parquet notably reduced \emph{data scanned} by 3$\times$--12$\times$ (down to 1.68--6.65~GB depending on the query), which directly lowers cost at \$5/TB scanned. Overall, DuckDB native is ideal for fast local analytics, while Athena+Parquet is the most cost-efficient and scalable for repeated queries in a serverless data lake.
 
+% --------- CONCLUSION ----------
+\section{Conclusion}
+The results clearly demonstrate the performance and cost advantages of columnar data formats. On a single EC2 instance, DuckDB’s conversion from CSV to its native format produced a 98\% speed improvement for analytical queries. In the cloud, Athena’s conversion from CSV to Parquet reduced data scanned by up to 12$\times$, significantly lowering query cost without affecting second-scale runtimes. These findings highlight the trade-off between local computation speed and serverless scalability: DuckDB excels in single-node, in-memory analysis, while Athena with Parquet is the preferred approach for scalable, pay-per-scan analytics pipelines.
+
+% ================= APPENDICES =================
+\section*{Appendix A: Exact Queries and Commands}
+
+\subsection*{DuckDB (CSV)}
+\begin{verbatim}
+-- Enable profiling & tuning
+PRAGMA enable_profiling = json;
+PRAGMA preserve_insertion_order = false;
+PRAGMA memory_limit = '23GB';
+PRAGMA threads = 8;
+
+-- Q1 (CSV): count all rows
+PRAGMA profiling_output='q1.json';
+SELECT COUNT(*) FROM read_csv_auto('ldbc-sf300-comments/part*.csv.gz');
+
+-- Q2 (CSV): case-insensitive 'great'
+PRAGMA profiling_output='q2.json';
+SELECT COUNT(*) FROM read_csv_auto('ldbc-sf300-comments/part*.csv.gz')
+WHERE lower(content) LIKE '%great%';
+\end{verbatim}
+
+\subsection*{DuckDB (Native Columnar)}
+\begin{verbatim}
+-- Build native table once
+PRAGMA profiling_output='build_native.json';
+CREATE TABLE ldbc_data AS
+SELECT * FROM read_csv_auto('ldbc-sf300-comments/part*.csv.gz');
+
+-- Q1..Q5 on native table
+PRAGMA profiling_output='q1_native.json';
+SELECT COUNT(*) FROM ldbc_data;
+
+PRAGMA profiling_output='q2_native.json';
+SELECT COUNT(*) FROM ldbc_data WHERE lower(content) LIKE '%great%';
+
+PRAGMA profiling_output='q3_native.json';
+SELECT COUNT(DISTINCT locationIP) FROM ldbc_data;
+
+PRAGMA profiling_output='q4_native.json';
+SELECT locationIP, COUNT(*) AS c
+FROM ldbc_data GROUP BY locationIP ORDER BY c DESC LIMIT 20;
+
+PRAGMA profiling_output='q5_native.json';
+SELECT locationIP, browserUsed, COUNT(*) AS c
+FROM ldbc_data GROUP BY locationIP, browserUsed
+ORDER BY c DESC LIMIT 20;
+\end{verbatim}
+
+\subsection*{Athena (CSV via Glue table \texttt{cs6830\_medium.ldbc\_ldbc\_sf300\_comments})}
+\begin{verbatim}
+SELECT COUNT(*) FROM cs6830_medium.ldbc_ldbc_sf300_comments;
+
+SELECT COUNT(*) FROM cs6830_medium.ldbc_ldbc_sf300_comments
+WHERE lower(content) LIKE '%great%';
+
+SELECT COUNT(DISTINCT locationip) FROM cs6830_medium.ldbc_ldbc_sf300_comments;
+
+SELECT locationip, COUNT(*) AS c
+FROM cs6830_medium.ldbc_ldbc_sf300_comments
+GROUP BY locationip ORDER BY c DESC LIMIT 20;
+
+SELECT locationip, browserused, COUNT(*) AS c
+FROM cs6830_medium.ldbc_ldbc_sf300_comments
+GROUP BY locationip, browserused ORDER BY c DESC LIMIT 20;
+\end{verbatim}
+
+\subsection*{Athena (Parquet via CTAS and table \texttt{cs6830\_medium.content\_data})}
+\begin{verbatim}
+CREATE TABLE cs6830_medium.content_data
+WITH (
+  format = 'PARQUET',
+  external_location = 's3://wsu-kevin-6830-mediumdata/parquet/content_data/'
+) AS
+SELECT * FROM cs6830_medium.ldbc_ldbc_sf300_comments;
+
+-- Then run the same five:
+SELECT COUNT(*) FROM cs6830_medium.content_data;
+SELECT COUNT(*) FROM cs6830_medium.content_data
+WHERE lower(content) LIKE '%great%';
+SELECT COUNT(DISTINCT locationip) FROM cs6830_medium.content_data;
+SELECT locationip, COUNT(*) AS c FROM cs6830_medium.content_data
+GROUP BY locationip ORDER BY c DESC LIMIT 20;
+SELECT locationip, browserused, COUNT(*) AS c
+FROM cs6830_medium.content_data
+GROUP BY locationip, browserused ORDER BY c DESC LIMIT 20;
+\end{verbatim}
+
+\bigskip
+\section*{Appendix B: Click-by-Click Runbook}
+
+\noindent\textbf{EC2 and Data:}
+\begin{enumerate}
+  \item Launch \texttt{t2.2xlarge} in the target region; attach a \textbf{200~GB} EBS volume.
+  \item Attach an \textbf{IAM role} with S3 read/write (read public bucket; write to your buckets).
+  \item SSH to the instance; download and extract dataset:
+\begin{verbatim}
+aws s3 cp s3://cs6830-data-bucket/ldbc-comments/ldbc-sf300-comments.tar.zst ./
+tar --zstd -xf ldbc-sf300-comments.tar.zst
+\end{verbatim}
+\end{enumerate}
+
+\noindent\textbf{DuckDB CSV \(\rightarrow\) Native:}
+\begin{enumerate}
+  \item Install/run DuckDB; set PRAGMAs; run Q1--Q2 on CSV.
+  \item \texttt{CREATE TABLE AS SELECT} to build \texttt{ldbc\_data}; run Q1--Q5; save JSON profiles.
+\end{enumerate}
+
+\noindent\textbf{S3 + Glue:}
+\begin{enumerate}
+  \item Create buckets: \texttt{wsu-kevin-6830-mediumdata}, \texttt{wsu-kevin-6830-athena-results}.
+  \item Upload only valid parts:
+\begin{verbatim}
+aws s3 cp ~/ldbc-sf300-comments \
+  s3://wsu-kevin-6830-mediumdata/ldbc-sf300-comments/ \
+  --recursive --exclude "*" --include "part*.csv.gz"
+\end{verbatim}
+  \item Glue \(\rightarrow\) Crawlers \(\rightarrow\) Create; source the above S3 prefix; DB \texttt{cs6830\_medium}; run; verify 1 table.
+\end{enumerate}
+
+\noindent\textbf{Athena CSV \(\rightarrow\) Parquet:}
+\begin{enumerate}
+  \item Athena Settings: Results location \texttt{s3://wsu-kevin-6830-athena-results/}; Engine = Trino.
+  \item DB \texttt{cs6830\_medium} \(\rightarrow\) run the 5 CSV queries; record \emph{Run time} + \emph{Data scanned}.
+  \item CTAS to \texttt{content\_data} (Parquet); rerun 5 queries; record metrics.
+\end{enumerate}
+
+\bigskip
+\section*{Appendix C: Cost Note (Athena)}
+Athena charges \$5/TB scanned. Cost per query \(\approx\) \((\text{GB scanned}/1024)\times \$5\).
+With your runs:
+\begin{itemize}
+  \item CSV: \(\approx 20.73~\mathrm{GB}\) scanned each \(\Rightarrow\) five queries \(\approx 103.65~\mathrm{GB}\) \(\Rightarrow\) \(\sim\$0.51\).
+  \item Parquet: scanned values were \(6.65, 1.68, 1.68, 1.83~\mathrm{GB}\) (Q1 returned ``--'' in the console). The Parquet total is an order of magnitude lower than CSV, illustrating direct cost savings.
+\end{itemize}
+
+\bigskip
+\section*{Appendix D: Reproducibility and Versions}
+\begin{itemize}
+  \item OS: Amazon Linux 2023; DuckDB: v1.0.0; Athena Engine: Trino; Region: us-east-1.
+  \item PRAGMAs: \texttt{preserve\_insertion\_order=false}, \texttt{memory\_limit='23GB'}, \texttt{threads=8}, profiling=json.
+  \item Dataset: LDBC SF300 Comments; 270 files \texttt{part*.csv.gz}; expected row count = 554{,}017{,}340.
+\end{itemize}
 % --------- FIGURES / SCREENSHOTS ----------
 \section{Supporting Evidence and Screenshots}
 
@@ -416,150 +562,6 @@ Converting from CSV to DuckDB's native columnar format reduced single-node query
 \label{fig:athena-history-post}
 \end{figure}
 
-% --------- CONCLUSION ----------
-\section{Conclusion}
-The results clearly demonstrate the performance and cost advantages of columnar data formats. On a single EC2 instance, DuckDB’s conversion from CSV to its native format produced a 98\% speed improvement for analytical queries. In the cloud, Athena’s conversion from CSV to Parquet reduced data scanned by up to 12$\times$, significantly lowering query cost without affecting second-scale runtimes. These findings highlight the trade-off between local computation speed and serverless scalability: DuckDB excels in single-node, in-memory analysis, while Athena with Parquet is the preferred approach for scalable, pay-per-scan analytics pipelines.
 
-% ================= APPENDICES =================
-\section*{Appendix A: Exact Queries and Commands}
 
-\subsection*{DuckDB (CSV)}
-\begin{verbatim}
--- Enable profiling & tuning
-PRAGMA enable_profiling = json;
-PRAGMA preserve_insertion_order = false;
-PRAGMA memory_limit = '23GB';
-PRAGMA threads = 8;
-
--- Q1 (CSV): count all rows
-PRAGMA profiling_output='q1.json';
-SELECT COUNT(*) FROM read_csv_auto('ldbc-sf300-comments/part*.csv.gz');
-
--- Q2 (CSV): case-insensitive 'great'
-PRAGMA profiling_output='q2.json';
-SELECT COUNT(*) FROM read_csv_auto('ldbc-sf300-comments/part*.csv.gz')
-WHERE lower(content) LIKE '%great%';
-\end{verbatim}
-
-\subsection*{DuckDB (Native Columnar)}
-\begin{verbatim}
--- Build native table once
-PRAGMA profiling_output='build_native.json';
-CREATE TABLE ldbc_data AS
-SELECT * FROM read_csv_auto('ldbc-sf300-comments/part*.csv.gz');
-
--- Q1..Q5 on native table
-PRAGMA profiling_output='q1_native.json';
-SELECT COUNT(*) FROM ldbc_data;
-
-PRAGMA profiling_output='q2_native.json';
-SELECT COUNT(*) FROM ldbc_data WHERE lower(content) LIKE '%great%';
-
-PRAGMA profiling_output='q3_native.json';
-SELECT COUNT(DISTINCT locationIP) FROM ldbc_data;
-
-PRAGMA profiling_output='q4_native.json';
-SELECT locationIP, COUNT(*) AS c
-FROM ldbc_data GROUP BY locationIP ORDER BY c DESC LIMIT 20;
-
-PRAGMA profiling_output='q5_native.json';
-SELECT locationIP, browserUsed, COUNT(*) AS c
-FROM ldbc_data GROUP BY locationIP, browserUsed
-ORDER BY c DESC LIMIT 20;
-\end{verbatim}
-
-\subsection*{Athena (CSV via Glue table \texttt{cs6830\_medium.ldbc\_ldbc\_sf300\_comments})}
-\begin{verbatim}
-SELECT COUNT(*) FROM cs6830_medium.ldbc_ldbc_sf300_comments;
-
-SELECT COUNT(*) FROM cs6830_medium.ldbc_ldbc_sf300_comments
-WHERE lower(content) LIKE '%great%';
-
-SELECT COUNT(DISTINCT locationip) FROM cs6830_medium.ldbc_ldbc_sf300_comments;
-
-SELECT locationip, COUNT(*) AS c
-FROM cs6830_medium.ldbc_ldbc_sf300_comments
-GROUP BY locationip ORDER BY c DESC LIMIT 20;
-
-SELECT locationip, browserused, COUNT(*) AS c
-FROM cs6830_medium.ldbc_ldbc_sf300_comments
-GROUP BY locationip, browserused ORDER BY c DESC LIMIT 20;
-\end{verbatim}
-
-\subsection*{Athena (Parquet via CTAS and table \texttt{cs6830\_medium.content\_data})}
-\begin{verbatim}
-CREATE TABLE cs6830_medium.content_data
-WITH (
-  format = 'PARQUET',
-  external_location = 's3://wsu-kevin-6830-mediumdata/parquet/content_data/'
-) AS
-SELECT * FROM cs6830_medium.ldbc_ldbc_sf300_comments;
-
--- Then run the same five:
-SELECT COUNT(*) FROM cs6830_medium.content_data;
-SELECT COUNT(*) FROM cs6830_medium.content_data
-WHERE lower(content) LIKE '%great%';
-SELECT COUNT(DISTINCT locationip) FROM cs6830_medium.content_data;
-SELECT locationip, COUNT(*) AS c FROM cs6830_medium.content_data
-GROUP BY locationip ORDER BY c DESC LIMIT 20;
-SELECT locationip, browserused, COUNT(*) AS c
-FROM cs6830_medium.content_data
-GROUP BY locationip, browserused ORDER BY c DESC LIMIT 20;
-\end{verbatim}
-
-\bigskip
-\section*{Appendix B: Click-by-Click Runbook}
-
-\noindent\textbf{EC2 and Data:}
-\begin{enumerate}
-  \item Launch \texttt{t2.2xlarge} in the target region; attach a \textbf{200~GB} EBS volume.
-  \item Attach an \textbf{IAM role} with S3 read/write (read public bucket; write to your buckets).
-  \item SSH to the instance; download and extract dataset:
-\begin{verbatim}
-aws s3 cp s3://cs6830-data-bucket/ldbc-comments/ldbc-sf300-comments.tar.zst ./
-tar --zstd -xf ldbc-sf300-comments.tar.zst
-\end{verbatim}
-\end{enumerate}
-
-\noindent\textbf{DuckDB CSV \(\rightarrow\) Native:}
-\begin{enumerate}
-  \item Install/run DuckDB; set PRAGMAs; run Q1--Q2 on CSV.
-  \item \texttt{CREATE TABLE AS SELECT} to build \texttt{ldbc\_data}; run Q1--Q5; save JSON profiles.
-\end{enumerate}
-
-\noindent\textbf{S3 + Glue:}
-\begin{enumerate}
-  \item Create buckets: \texttt{wsu-kevin-6830-mediumdata}, \texttt{wsu-kevin-6830-athena-results}.
-  \item Upload only valid parts:
-\begin{verbatim}
-aws s3 cp ~/ldbc-sf300-comments \
-  s3://wsu-kevin-6830-mediumdata/ldbc-sf300-comments/ \
-  --recursive --exclude "*" --include "part*.csv.gz"
-\end{verbatim}
-  \item Glue \(\rightarrow\) Crawlers \(\rightarrow\) Create; source the above S3 prefix; DB \texttt{cs6830\_medium}; run; verify 1 table.
-\end{enumerate}
-
-\noindent\textbf{Athena CSV \(\rightarrow\) Parquet:}
-\begin{enumerate}
-  \item Athena Settings: Results location \texttt{s3://wsu-kevin-6830-athena-results/}; Engine = Trino.
-  \item DB \texttt{cs6830\_medium} \(\rightarrow\) run the 5 CSV queries; record \emph{Run time} + \emph{Data scanned}.
-  \item CTAS to \texttt{content\_data} (Parquet); rerun 5 queries; record metrics.
-\end{enumerate}
-
-\bigskip
-\section*{Appendix C: Cost Note (Athena)}
-Athena charges \$5/TB scanned. Cost per query \(\approx\) \((\text{GB scanned}/1024)\times \$5\).
-With your runs:
-\begin{itemize}
-  \item CSV: \(\approx 20.73~\mathrm{GB}\) scanned each \(\Rightarrow\) five queries \(\approx 103.65~\mathrm{GB}\) \(\Rightarrow\) \(\sim\$0.51\).
-  \item Parquet: scanned values were \(6.65, 1.68, 1.68, 1.83~\mathrm{GB}\) (Q1 returned ``--'' in the console). The Parquet total is an order of magnitude lower than CSV, illustrating direct cost savings.
-\end{itemize}
-
-\bigskip
-\section*{Appendix D: Reproducibility and Versions}
-\begin{itemize}
-  \item OS: Amazon Linux 2023; DuckDB: v1.0.0; Athena Engine: Trino; Region: us-east-1.
-  \item PRAGMAs: \texttt{preserve\_insertion\_order=false}, \texttt{memory\_limit='23GB'}, \texttt{threads=8}, profiling=json.
-  \item Dataset: LDBC SF300 Comments; 270 files \texttt{part*.csv.gz}; expected row count = 554{,}017{,}340.
-\end{itemize}
 \end{document}
